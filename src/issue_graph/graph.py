@@ -1,4 +1,4 @@
-"""Issues as a Graphviz graph: the DOT text, and dot to lay it out or render it.
+"""Issues as a Graphviz graph: the DOT text, and dot to lay it out or render it; or the same graph as JSON.
 
   A --blocks--> B          A blocks B            (solid, red)
   P --has sub-issue--> C   C is a sub-issue of P (dashed, blue)
@@ -99,14 +99,21 @@ def rows(group: list[Issue], linked: set[int]) -> list[str]:
     return [" -> ".join(free[k:k + 3]) + " [style=invis]" for k in range(0, len(free), 3) if len(free[k:k + 3]) > 1]
 
 
-def to_dot(issues: list[Issue], links: str | None = None) -> str:
-    """DOT for every issue, or with links set, for that kind of link and the issues it connects;
-    plus the closed issues that block them, greyed."""
+def view(issues: list[Issue], links: str | None = None) -> tuple[list[Issue], list[Ref], list[Edge]]:
+    """What a graph of these issues shows: every issue, or with links set, the issues that kind of link connects;
+    the closed issues that block them; the links."""
     es = edges(issues, links)
     linked = {n for e in es for n in (e.tail, e.head)}
-    shown = [i for i in issues if links is None or i.number in linked]
     blockers = closed(issues)
-    greyed = [blockers[n] for n in dict.fromkeys(e.tail for e in es if e.closed)]
+    return ([i for i in issues if links is None or i.number in linked],
+            [blockers[n] for n in dict.fromkeys(e.tail for e in es if e.closed)],
+            es)
+
+
+def to_dot(issues: list[Issue], links: str | None = None) -> str:
+    """DOT of view(issues, links): the closed blockers greyed."""
+    shown, greyed, es = view(issues, links)
+    linked = {n for e in es for n in (e.tail, e.head)}
     out = [
         "digraph issues {",
         "  rankdir=LR",
@@ -138,6 +145,28 @@ def to_dot(issues: list[Issue], links: str | None = None) -> str:
         out.append(f'  i{e.tail} -> i{e.head} [label="{s.label}" color="{c}" fontcolor="{c}" style={s.style}]')
     out.append("}")
     return "\n".join(out) + "\n"
+
+
+def to_json(slug: str, issues: list[Issue], links: str | None = None, bodies: bool = False) -> str:
+    """view(issues, links) as data, not a layout: what the window shows, for scripts and agents. README has the shape."""
+    shown, greyed, es = view(issues, links)
+    milestones = {i.milestone.number: i.milestone for i in shown if i.milestone}
+
+    def entry(i: Issue) -> dict:
+        return {"number": i.number, "title": i.title, "url": i.url, "state": "open", "type": i.type,
+                "milestone": i.milestone.number if i.milestone else None,
+                "labels": [label.name for label in i.labels], "author": i.author,
+                "parent": i.parent, "blocked_by": [b.number for b in i.blocked_by], "ready": ready(i),
+                **({"body": i.body} if bodies else {})}
+
+    data = {
+        "repo": slug,
+        "milestones": [{"number": m.number, "title": m.title} for _, m in sorted(milestones.items())],
+        "issues": [*map(entry, shown),
+                   *({"number": b.number, "title": b.title, "url": b.url, "state": "closed"} for b in greyed)],
+        "edges": [{"from": e.tail, "to": e.head, "kind": e.kind} for e in es],
+    }
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
 def render(dot: str, fmt: str) -> bytes:

@@ -1,6 +1,7 @@
 """issue-graph: a GitHub repo's open issues and their blocked-by and sub-issue links as a graph.
 
-Opens a window to browse them; with -o renders to a file instead, without a display.
+Opens a window to browse them; with -o writes a file instead, without a display: a picture, DOT,
+or JSON, the issues and links as data.
 """
 
 import argparse
@@ -11,7 +12,8 @@ from pathlib import Path
 
 from . import github, graph
 
-FORMATS = {".png": "png", ".svg": "svg", ".dot": "dot"}
+FORMATS = {".png": "png", ".svg": "svg", ".dot": "dot", ".json": "json"}
+STDOUT = Path("-")  # -o -: the JSON to stdout
 
 
 def repo(text: str) -> str:
@@ -43,16 +45,23 @@ def main() -> int:
     parser.add_argument("repo", nargs="?", type=repo, metavar="OWNER/REPO",
                         help="default: the GitHub repo of the current directory")
     parser.add_argument("-o", "--output", type=Path, metavar="FILE",
-                        help="render to FILE (.png, .svg or .dot) instead of opening the window")
+                        help="write FILE instead of opening the window: .png, .svg, .dot, or .json (the issues and"
+                             " links as data); - writes the JSON to stdout")
     parser.add_argument("--links", choices=graph.LINKS,
                         help="only this kind of link and the issues it connects; both = either kind")
     parser.add_argument("--ready", action="store_true",
                         help="only the issues that can be started now: no open blocker")
     parser.add_argument("--hide-closed", action="store_true",
                         help="leave out the closed issues that block open ones, drawn greyed otherwise")
+    parser.add_argument("--body", action="store_true", help="JSON: each issue's body (Markdown) too")
     args = parser.parse_args()
-    if args.output and args.output.suffix.lower() not in FORMATS:
-        parser.error(f"-o: unknown format {args.output.suffix!r}, use .png, .svg or .dot")
+    fmt = None  # the window
+    if args.output:
+        fmt = "json" if args.output == STDOUT else FORMATS.get(args.output.suffix.lower())
+        if not fmt:
+            parser.error(f"-o: unknown format {args.output.suffix!r}, use .png, .svg, .dot, .json or -")
+    if args.body and fmt != "json":
+        parser.error("--body: only for JSON, -o FILE.json or -o -")
     if not args.output and not has_display():
         parser.error("no display to open the window on; render to a file with -o FILE")
 
@@ -62,9 +71,15 @@ def main() -> int:
         if args.output:
             if args.ready:
                 issues = [i for i in issues if graph.ready(i)]
-            dot = graph.to_dot(issues, args.links)
-            fmt = FORMATS[args.output.suffix.lower()]
-            args.output.write_bytes(dot.encode() if fmt == "dot" else graph.render(dot, fmt))
+            if fmt == "json":
+                out = graph.to_json(slug, issues, args.links, args.body).encode()
+            else:
+                dot = graph.to_dot(issues, args.links)
+                out = dot.encode() if fmt == "dot" else graph.render(dot, fmt)
+            if args.output == STDOUT:
+                sys.stdout.buffer.write(out)
+            else:
+                args.output.write_bytes(out)
             return 0
         from . import ui  # Qt only for the window: rendering to a file needs neither Qt nor a display
         return ui.run(slug, issues, args.links, args.ready, closed=not args.hide_closed)

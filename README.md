@@ -38,9 +38,12 @@ again, with `--force`. `uv run pytest` runs the tests.
 issue-graph                          # window for the repo of the current directory
 issue-graph OWNER/REPO               # window for OWNER/REPO
 issue-graph OWNER/REPO -o graph.png  # render to .png, .svg or .dot instead; needs no display
+issue-graph OWNER/REPO -o graph.json # the issues and links as data, see JSON below
+issue-graph -o - --ready             # the same JSON on stdout: what can be started now
 issue-graph --links blocks           # only that kind of link (blocks, sub-issues, both)
 issue-graph --ready                  # only the issues to start now: no blocker, or all closed
 issue-graph --hide-closed            # leave out the closed blockers drawn grey
+issue-graph -o - --body              # JSON: with each issue's body
 ```
 
 In the window: click an issue to read it, drag to pan, wheel to zoom;
@@ -71,12 +74,42 @@ other; likewise *no milestone* and *no type*. Issues that
 don't match are hidden and the rest laid out anew; the issue pane still
 lists every link. Reset, the button beside the two lines, clears both.
 
+### JSON
+
+`-o FILE.json` and `-o -` write the graph as data, not a layout: in one
+call, a script or an agent gets what the window shows.
+
+```json
+{
+  "repo": "OWNER/REPO",
+  "milestones": [{"number": 1, "title": "v1"}],
+  "issues": [
+    {"number": 20, "title": "…", "url": "…", "state": "open",
+     "type": "Task", "milestone": 1, "labels": ["bug"], "author": "…",
+     "parent": null, "blocked_by": [14, 4, 2], "ready": false},
+    {"number": 2, "title": "…", "url": "…", "state": "closed"}
+  ],
+  "edges": [{"from": 2, "to": 20, "kind": "blocks"}]
+}
+```
+
+- `issues`: the open issues in GitHub's order, then the closed issues that
+  block them, which carry only number, title, url and state.
+- `ready`: no open blocker. `type`, `milestone` (its number) and `author`
+  are `null` when not set. `body` (Markdown) only with `--body`.
+- `parent` and `blocked_by` are each issue's own links, also to issues
+  left out. `edges` link only the issues listed, from the blocker or the
+  parent; `kind` is `blocks` or `sub-issues`.
+- `--links`, `--ready` and `--hide-closed` select the issues and edges as
+  they select what the graph draws.
+
 ## How it works
 
 `gh api graphql` fetches the open issues. Graphviz's `dot` lays the graph
 out (`dot -Tjson`), and Qt (PySide6) draws its drawing operations in a
 `QGraphicsScene`, which gives zoom, pan and clicking. Files (`-o`) come
-straight from `dot`, without Qt. `dot` is the Graphviz that pygraphviz's
+straight from `dot`, without Qt; JSON from the issues fetched, without
+`dot`. `dot` is the Graphviz that pygraphviz's
 wheels bundle, run in a child process: see
 [dot.py](src/issue_graph/dot.py) for why.
 
