@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QApplication, QCompleter, QGraphicsItem, QGraphic
                                QTextBrowser, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from . import github, graph, search
-from .github import Issue
+from .github import Issue, Ref
 
 TICKABLE = [f for f in search.FIELDS if f != "issue"]  # the panel's tree: issues are too many, issue: is typed
 PEN_STYLES = {"solid": Qt.PenStyle.SolidLine, "dashed": Qt.PenStyle.DashLine, "dotted": Qt.PenStyle.DotLine}
@@ -119,15 +119,23 @@ def escape(text: str) -> str:
     return re.sub(r"([\\`*_\[\]{}()#+\-.!<>|~])", r"\\\1", text)
 
 
-def markdown(issue: Issue, links: list[graph.Edge], issues: dict[int, Issue]) -> str:
-    """The detail pane: title, facts, links to related issues (issue:N jumps there), then the description."""
-    def refs(numbers: list[int]) -> str:
-        return ", ".join(f"[#{n} {escape(issues[n].title)}](issue:{n})" for n in numbers)
+def markdown(issue: Issue | Ref, links: list[graph.Edge], issues: dict[int, Issue | Ref]) -> str:
+    """The detail pane: title, facts, links to related issues (issue:N jumps there), then the description.
 
-    facts = [f"Author: {escape(issue.author)}" if issue.author else "",
-             f"Type: {issue.type}" if issue.type else "",
-             f"Milestone: {escape(issue.milestone.title)}" if issue.milestone else "",
-             "Labels: " + ", ".join(escape(label.name) for label in issue.labels) if issue.labels else ""]
+    A Ref is a closed blocker: only its title is fetched.
+    """
+    def refs(numbers: list[int]) -> str:
+        return ", ".join(f"[#{n} {escape(issues[n].title)}](issue:{n})"
+                         + (" (closed)" if isinstance(issues[n], Ref) else "") for n in numbers)
+
+    if isinstance(issue, Ref):
+        facts, body = ["Closed"], "*Closed: open it on GitHub to read it.*"
+    else:
+        facts = [f"Author: {escape(issue.author)}" if issue.author else "",
+                 f"Type: {issue.type}" if issue.type else "",
+                 f"Milestone: {escape(issue.milestone.title)}" if issue.milestone else "",
+                 "Labels: " + ", ".join(escape(label.name) for label in issue.labels) if issue.labels else ""]
+        body = issue.body.strip() or "*No description.*"
     related = {
         "Blocked by": [e.tail for e in links if e.kind == "blocks" and e.head == issue.number],
         "Blocks": [e.head for e in links if e.kind == "blocks" and e.tail == issue.number],
@@ -138,7 +146,7 @@ def markdown(issue: Issue, links: list[graph.Edge], issues: dict[int, Issue]) ->
              " · ".join(f for f in facts if f) + f" · [open on GitHub]({issue.url})",
              *(f"**{name}:** {refs(numbers)}" for name, numbers in related.items() if numbers),
              "---",
-             issue.body.strip() or "*No description.*"]
+             body]
     return "\n\n".join(parts)
 
 
@@ -419,11 +427,13 @@ class Window(QMainWindow):
     fetched = Signal(object)  # the issues, from the refresh thread
     fetch_failed = Signal(str)
 
-    def __init__(self, slug: str, issues: list[Issue], links: str | None):
+    def __init__(self, slug: str, issues: list[Issue], links: str | None, ready: bool, closed: bool):
         super().__init__()
         self.setWindowTitle(f"{slug} — issue-graph")
         self.slug = slug
         self.only = links  # --links
+        self.ready = ready  # --ready: a filter like the search, so the pane still lists every link
+        self.closed = closed  # closed blockers fetched, unless --hide-closed
         self.shown: list[int] | None = None  # the issues the search matches, drawn or (under --links) not
         self.current: int | None = None  # the issue in the detail pane
         self.scene = QGraphicsScene(self)
@@ -459,10 +469,10 @@ class Window(QMainWindow):
     def load(self, issues: list[Issue]) -> None:
         """Take the fetched issues: the panel lists their values, and the search's matches are drawn anew.
 
-        The selected issue stays selected and in view, at the same zoom, if it is still open.
+        The selected issue stays selected and in view, at the same zoom, if it is still open or a closed blocker.
         """
         self.all = issues
-        self.issues = {i.number: i for i in issues}
+        self.issues: dict[int, Issue | Ref] = {**graph.closed(issues), **{i.number: i for i in issues}}
         self.links = graph.edges(issues)  # every link, for the detail pane, whatever the graph shows
         self.fetched_at = datetime.now()
         self.index = search.Index(issues)
@@ -478,9 +488,11 @@ class Window(QMainWindow):
             self.view.centerOn(self.nodes[self.current])
 
     def filter(self, fit: bool = True) -> None:
-        """Draw the issues both lines match. A new set of them is laid out anew; with fit, the view shows it all."""
+        """Draw the issues both lines match, only the ready ones under --ready. A new set of them is laid out anew;
+        with fit, the view shows it all."""
         found = self.index.find(self.panel.words.text())
-        shown = [i for i in self.all if search.matches(i, self.panel.terms) and (found is None or i.number in found)]
+        shown = [i for i in self.all if search.matches(i, self.panel.terms) and (found is None or i.number in found)
+                 and (not self.ready or graph.ready(i))]
         if [i.number for i in shown] != self.shown:
             self.shown = [i.number for i in shown]
             self.scene.clear()
@@ -490,8 +502,12 @@ class Window(QMainWindow):
                 self.nodes[self.current].setSelected(True)
             if fit:
                 self.view.fit()
-        self.statusBar().showMessage(f"{len(shown)} of {len(self.all)} open issues, {len(graph.edges(shown))} links"
-                                     f" between them, fetched {self.fetched_at:%H:%M} · drag to pan, wheel to zoom")
+        links = sum(not e.closed for e in graph.edges(shown))
+        greyed = len(graph.closed(shown))
+        self.statusBar().showMessage(f"{len(shown)}{' ready' if self.ready else ''} of {len(self.all)} open issues,"
+                                     f" {links} links between them"
+                                     + (f", {greyed} closed blockers" if greyed else "")
+                                     + f", fetched {self.fetched_at:%H:%M} · drag to pan, wheel to zoom")
 
     def refresh(self) -> None:
         """Fetch the issues again in a thread: gh takes seconds, and the window stays usable meanwhile."""
@@ -500,7 +516,7 @@ class Window(QMainWindow):
 
         def fetch() -> None:  # in the thread: it reaches the window only through signals
             try:
-                self.fetched.emit(github.fetch(self.slug))
+                self.fetched.emit(github.fetch(self.slug, self.closed))
             except github.GhError as e:
                 self.fetch_failed.emit(str(e))
         threading.Thread(target=fetch, daemon=True).start()
@@ -540,9 +556,9 @@ class Window(QMainWindow):
         self.view.centerOn(node)
 
 
-def run(slug: str, issues: list[Issue], links: str | None) -> int:
+def run(slug: str, issues: list[Issue], links: str | None, ready: bool, closed: bool) -> int:
     app = QApplication(sys.argv[:1])
-    window = Window(slug, issues, links)
+    window = Window(slug, issues, links, ready, closed)
     window.show()
     QTimer.singleShot(0, window.view.fit)  # once the window is laid out and the view has its size
     return app.exec()
