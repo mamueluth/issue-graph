@@ -2,8 +2,9 @@
 
   A --blocks--> B          A blocks B            (solid, red)
   P --has sub-issue--> C   C is a sub-issue of P (dashed, blue)
+  X --blocks--> B          X is closed, blocked B (grey box, grey link)
 
-Issues are grouped by milestone.
+Issues are grouped by milestone. A closed issue is drawn only when it blocks an issue drawn.
 """
 
 import json
@@ -13,10 +14,12 @@ from dataclasses import dataclass
 from itertools import groupby
 from typing import Literal
 
-from .github import Issue
+from .github import Issue, Ref
 
 Kind = Literal["blocks", "sub-issues"]
 LINKS = ("blocks", "sub-issues", "both")
+GREY = "#8c959f"  # a closed blocker's link, and its box's border
+CLOSED = f'fillcolor="#eaeef2" color="{GREY}" fontcolor="#6e7781"'  # a closed blocker's box
 
 
 @dataclass(frozen=True)
@@ -24,6 +27,7 @@ class Edge:
     tail: int
     head: int
     kind: Kind
+    closed: bool = False  # tail is a closed blocker
 
 
 @dataclass(frozen=True)
@@ -43,15 +47,21 @@ class GraphvizError(RuntimeError):
     """dot failed; the message is Graphviz's own."""
 
 
+def closed(issues: list[Issue]) -> dict[int, Ref]:
+    """The closed issues that block these, by number."""
+    return {b.number: b for i in issues for b in i.blocked_by if b.closed}
+
+
 def edges(issues: list[Issue], links: str | None = None) -> list[Edge]:
-    """The links between these issues, not to others; links = "blocks" or "sub-issues" keeps only that kind."""
+    """The links between these issues and from their closed blockers, not to other open issues;
+    links = "blocks" or "sub-issues" keeps only that kind."""
     numbers = {i.number for i in issues}
     out: list[Edge] = []
     for issue in issues:
-        out += [Edge(b, issue.number, "blocks") for b in issue.blocked_by]
+        out += [Edge(b.number, issue.number, "blocks", b.closed) for b in issue.blocked_by]
         if issue.parent is not None:
             out.append(Edge(issue.parent, issue.number, "sub-issues"))
-    return [e for e in out if e.tail in numbers and (links in (None, "both") or e.kind == links)]
+    return [e for e in out if (e.closed or e.tail in numbers) and (links in (None, "both") or e.kind == links)]
 
 
 def wrap(text: str, width: int = 30) -> list[str]:
@@ -73,8 +83,9 @@ def quote(lines: list[str]) -> str:
     return '"' + "\\n".join(escaped) + '"'
 
 
-def node(issue: Issue) -> str:
-    return f"i{issue.number} [label={quote(wrap(f'#{issue.number} {issue.title}'))} URL={quote([issue.url])}]"
+def node(issue: Issue | Ref) -> str:
+    grey = f" {CLOSED}" if isinstance(issue, Ref) and issue.closed else ""
+    return f"i{issue.number} [label={quote(wrap(f'#{issue.number} {issue.title}'))} URL={quote([issue.url])}{grey}]"
 
 
 def rows(group: list[Issue], linked: set[int]) -> list[str]:
@@ -84,10 +95,13 @@ def rows(group: list[Issue], linked: set[int]) -> list[str]:
 
 
 def to_dot(issues: list[Issue], links: str | None = None) -> str:
-    """DOT for every issue, or with links set, for that kind of link and the issues it connects."""
+    """DOT for every issue, or with links set, for that kind of link and the issues it connects;
+    plus the closed issues that block them, greyed."""
     es = edges(issues, links)
     linked = {n for e in es for n in (e.tail, e.head)}
     shown = [i for i in issues if links is None or i.number in linked]
+    blockers = closed(issues)
+    greyed = [blockers[n] for n in dict.fromkeys(e.tail for e in es if e.closed)]
     out = [
         "digraph issues {",
         "  rankdir=LR",
@@ -112,10 +126,11 @@ def to_dot(issues: list[Issue], links: str | None = None) -> str:
             *("    " + line for line in [*map(node, group), *rows(group, linked)]),
             "  }",
         ]
+    out += ["  " + node(b) for b in greyed]  # outside the milestones: a closed blocker's isn't fetched
     for e in es:
         s = STYLES[e.kind]
-        out.append(f'  i{e.tail} -> i{e.head}'
-                   f' [label="{s.label}" color="{s.color}" fontcolor="{s.color}" style={s.style}]')
+        c = GREY if e.closed else s.color
+        out.append(f'  i{e.tail} -> i{e.head} [label="{s.label}" color="{c}" fontcolor="{c}" style={s.style}]')
     out.append("}")
     return "\n".join(out) + "\n"
 

@@ -5,7 +5,8 @@ import subprocess
 from dataclasses import dataclass
 
 # One paginated GraphQL query, a second or two. parent and blockedBy are
-# github.com's issue relationship fields.
+# github.com's issue relationship fields. A blocker's state and title come
+# along: a closed one is drawn, though it isn't among the open issues.
 QUERY = """
 query($owner: String!, $repo: String!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
@@ -17,7 +18,7 @@ query($owner: String!, $repo: String!, $endCursor: String) {
         milestone { number title }
         labels(first: 20) { nodes { name color } }
         parent { number repository { nameWithOwner } }
-        blockedBy(first: 50) { nodes { number repository { nameWithOwner } } }
+        blockedBy(first: 50) { nodes { number title url state repository { nameWithOwner } } }
       }
       pageInfo { hasNextPage endCursor }
     }
@@ -43,6 +44,15 @@ class Milestone:
 
 
 @dataclass(frozen=True)
+class Ref:
+    """A blocker: an issue of this repo, open or closed."""
+    number: int
+    title: str
+    url: str
+    closed: bool
+
+
+@dataclass(frozen=True)
 class Issue:
     number: int
     title: str
@@ -52,10 +62,9 @@ class Issue:
     type: str | None  # Bug, Feature, ... if the repo uses issue types
     milestone: Milestone | None
     labels: tuple[Label, ...]
-    # Links to open issues of this repo only: links to closed issues or to
-    # other repos are dropped when fetching.
-    parent: int | None
-    blocked_by: tuple[int, ...]
+    # Links within this repo only: links to other repos are dropped when fetching.
+    parent: int | None  # an open issue; a closed parent is dropped
+    blocked_by: tuple[Ref, ...]  # open and closed, unless fetched without closed ones
 
 
 def gh(*args: str) -> str:
@@ -73,19 +82,23 @@ def current_repo() -> str:
     return gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner").strip()
 
 
-def fetch(slug: str) -> list[Issue]:
-    """Every open issue of OWNER/REPO, in GitHub's order."""
+def fetch(slug: str, closed: bool = True) -> list[Issue]:
+    """Every open issue of OWNER/REPO, in GitHub's order. closed=False drops the closed blockers too."""
     owner, repo = slug.split("/")
     pages = json.loads(gh("api", "graphql", "--paginate", "--slurp",
                           "-f", f"owner={owner}", "-f", f"repo={repo}", "-f", f"query={QUERY}"))
     nodes = [n for page in pages for n in page["data"]["repository"]["issues"]["nodes"]]
     open_numbers = {n["number"] for n in nodes}
 
-    def here(ref: dict | None) -> int | None:
-        """The linked issue's number if it is open and in this repo."""
-        if ref is None or ref["repository"]["nameWithOwner"].lower() != slug.lower():
-            return None
-        return ref["number"] if ref["number"] in open_numbers else None
+    def here(ref: dict | None) -> bool:
+        return ref is not None and ref["repository"]["nameWithOwner"].lower() == slug.lower()
+
+    def parent(ref: dict | None) -> int | None:
+        return ref["number"] if here(ref) and ref["number"] in open_numbers else None
+
+    def blockers(refs: list[dict]) -> tuple[Ref, ...]:
+        found = (Ref(r["number"], r["title"], r["url"], closed=r["state"] == "CLOSED") for r in refs if here(r))
+        return tuple(r for r in found if closed or not r.closed)
 
     return [
         Issue(
@@ -97,8 +110,8 @@ def fetch(slug: str) -> list[Issue]:
             type=n["issueType"]["name"] if n["issueType"] else None,
             milestone=Milestone(**n["milestone"]) if n["milestone"] else None,
             labels=tuple(Label(**label) for label in n["labels"]["nodes"]),
-            parent=here(n["parent"]),
-            blocked_by=tuple(b for ref in n["blockedBy"]["nodes"] if (b := here(ref)) is not None),
+            parent=parent(n["parent"]),
+            blocked_by=blockers(n["blockedBy"]["nodes"]),
         )
         for n in nodes
     ]

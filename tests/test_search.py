@@ -1,19 +1,22 @@
 import pytest
 
 from issue_graph import graph, search
-from issue_graph.github import Issue, Label, Milestone
+from issue_graph.github import Issue, Label, Milestone, Ref
 
 
-def issue(number, title="", body="", author="ann", type=None, milestone=None, labels=(), parent=None, blocked_by=()):
+def issue(number, title="", body="", author="ann", type=None, milestone=None, labels=(), parent=None, blocked_by=(),
+          closed=()):
+    """blocked_by and closed: the numbers of open and of closed blockers."""
+    refs = tuple(Ref(n, f"Issue {n}", f"https://github.com/o/r/issues/{n}", n in closed) for n in (*blocked_by, *closed))
     return Issue(number=number, title=title, body=body, url=f"https://github.com/o/r/issues/{number}",
                  author=author, type=type, milestone=Milestone(1, milestone) if milestone else None,
-                 labels=tuple(Label(name, "ededed") for name in labels), parent=parent, blocked_by=blocked_by)
+                 labels=tuple(Label(name, "ededed") for name in labels), parent=parent, blocked_by=refs)
 
 
 ISSUES = [
     issue(1, "Crash on start", "null pointer in main", type="Bug", milestone="v1.0, beta", labels=["bug"]),
     issue(2, "Docs for login", author="bob", type="Task", milestone="v2", labels=["docs", "good first issue"]),
-    issue(3, "Login crash", "the sensor-fusion step", labels=["bug", "docs"], blocked_by=(1,)),
+    issue(3, "Login crash", "the sensor-fusion step", labels=["bug", "docs"], blocked_by=(1,), closed=(9,)),
     issue(4, "Refactor the debugger", "see #12", author=None, parent=3),
     issue(12, "Configuration", "fusion of settings"),
 ]
@@ -95,6 +98,8 @@ def test_no_label_and_the_labels_untick_each_other():
 
 
 def test_a_filtered_graph_has_no_links_to_hidden_issues():
-    shown = [i for i in ISSUES if i.number != 3]  # 1 blocks 3, 3 is the parent of 4
+    shown = [i for i in ISSUES if i.number != 3]  # 1 blocks 3, 3 is the parent of 4, closed 9 blocks 3
     assert graph.edges(shown) == []
-    assert "i3" not in graph.to_dot(shown)  # a link to it would make dot draw it anyway
+    dot = graph.to_dot(shown)
+    assert "i3" not in dot  # a link to it would make dot draw it anyway
+    assert "i9" not in dot  # a closed blocker is drawn only with an issue it blocks

@@ -10,6 +10,7 @@ Goal: browse a repo's issues as a graph.
   highlight the selected issue's links too.
 - Rebuild loses the `uv tool install`: add it to `packages.yaml` once the
   tool has settled.
-- Remove the toolbox `issue-graph` skill: issue-graph reproduces its DOT
-  output exactly (checked against the skill's script on 3 repos × 4
-  `--links` modes).
+- Remove the toolbox `issue-graph` skill: issue-graph with `--hide-closed`
+  reproduces its DOT output exactly (checked against the skill's script on
+  3 repos × 4 `--links` modes). By default it differs: it adds the closed
+  blockers, greyed.

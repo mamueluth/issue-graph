@@ -1,8 +1,10 @@
 # issue-graph
 
 A GitHub repo's open issues as a graph: which issue blocks which (red) and
-which has which sub-issues (blue, dashed), grouped by milestone. GitHub
-itself shows these links only per issue, in the sidebar.
+which has which sub-issues (blue, dashed), grouped by milestone. A closed
+issue that blocks an open one is drawn grey, with its link: it shows why
+the issue was blocked, and that it's free now. GitHub itself shows these
+links only per issue, in the sidebar.
 
 ## Install
 
@@ -37,6 +39,7 @@ issue-graph                          # window for the repo of the current direct
 issue-graph OWNER/REPO               # window for OWNER/REPO
 issue-graph OWNER/REPO -o graph.png  # render to .png, .svg or .dot instead; needs no display
 issue-graph --links blocks           # only that kind of link (blocks, sub-issues, both)
+issue-graph --hide-closed            # leave out the closed blockers drawn grey
 ```
 
 In the window: click an issue to read it, drag to pan, wheel to zoom;
@@ -78,6 +81,6 @@ wheels bundle, run in a child process: see
 
 The search runs on the issues already fetched, without asking GitHub
 again; close matches are edit distances (rapidfuzz) to every word of every
-issue. Only open issues of the repo are drawn: links to closed issues or
-other repos are left out. Only GitHub's relationship fields are links;
+issue. Only open issues of the repo are drawn, plus the closed ones that block
+them; other closed issues and links to other repos are left out. Only GitHub's relationship fields are links;
 "depends on #53" written in an issue's text is not.
