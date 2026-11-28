@@ -47,6 +47,11 @@ class GraphvizError(RuntimeError):
     """dot failed; the message is Graphviz's own."""
 
 
+def ready(issue: Issue) -> bool:
+    """Whether the (open) issue can be started: every blocker is closed, or there was none. Sub-issues don't block."""
+    return all(b.closed for b in issue.blocked_by)
+
+
 def closed(issues: list[Issue]) -> dict[int, Ref]:
     """The closed issues that block these, by number."""
     return {b.number: b for i in issues for b in i.blocked_by if b.closed}

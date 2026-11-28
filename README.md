@@ -39,6 +39,7 @@ issue-graph                          # window for the repo of the current direct
 issue-graph OWNER/REPO               # window for OWNER/REPO
 issue-graph OWNER/REPO -o graph.png  # render to .png, .svg or .dot instead; needs no display
 issue-graph --links blocks           # only that kind of link (blocks, sub-issues, both)
+issue-graph --ready                  # only the issues to start now: no blocker, or all closed
 issue-graph --hide-closed            # leave out the closed blockers drawn grey
 ```
 

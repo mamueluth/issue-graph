@@ -427,11 +427,12 @@ class Window(QMainWindow):
     fetched = Signal(object)  # the issues, from the refresh thread
     fetch_failed = Signal(str)
 
-    def __init__(self, slug: str, issues: list[Issue], links: str | None, closed: bool):
+    def __init__(self, slug: str, issues: list[Issue], links: str | None, ready: bool, closed: bool):
         super().__init__()
         self.setWindowTitle(f"{slug} — issue-graph")
         self.slug = slug
         self.only = links  # --links
+        self.ready = ready  # --ready: a filter like the search, so the pane still lists every link
         self.closed = closed  # closed blockers fetched, unless --hide-closed
         self.shown: list[int] | None = None  # the issues the search matches, drawn or (under --links) not
         self.current: int | None = None  # the issue in the detail pane
@@ -487,9 +488,11 @@ class Window(QMainWindow):
             self.view.centerOn(self.nodes[self.current])
 
     def filter(self, fit: bool = True) -> None:
-        """Draw the issues both lines match. A new set of them is laid out anew; with fit, the view shows it all."""
+        """Draw the issues both lines match, only the ready ones under --ready. A new set of them is laid out anew;
+        with fit, the view shows it all."""
         found = self.index.find(self.panel.words.text())
-        shown = [i for i in self.all if search.matches(i, self.panel.terms) and (found is None or i.number in found)]
+        shown = [i for i in self.all if search.matches(i, self.panel.terms) and (found is None or i.number in found)
+                 and (not self.ready or graph.ready(i))]
         if [i.number for i in shown] != self.shown:
             self.shown = [i.number for i in shown]
             self.scene.clear()
@@ -501,7 +504,8 @@ class Window(QMainWindow):
                 self.view.fit()
         links = sum(not e.closed for e in graph.edges(shown))
         greyed = len(graph.closed(shown))
-        self.statusBar().showMessage(f"{len(shown)} of {len(self.all)} open issues, {links} links between them"
+        self.statusBar().showMessage(f"{len(shown)}{' ready' if self.ready else ''} of {len(self.all)} open issues,"
+                                     f" {links} links between them"
                                      + (f", {greyed} closed blockers" if greyed else "")
                                      + f", fetched {self.fetched_at:%H:%M} · drag to pan, wheel to zoom")
 
@@ -552,9 +556,9 @@ class Window(QMainWindow):
         self.view.centerOn(node)
 
 
-def run(slug: str, issues: list[Issue], links: str | None, closed: bool) -> int:
+def run(slug: str, issues: list[Issue], links: str | None, ready: bool, closed: bool) -> int:
     app = QApplication(sys.argv[:1])
-    window = Window(slug, issues, links, closed)
+    window = Window(slug, issues, links, ready, closed)
     window.show()
     QTimer.singleShot(0, window.view.fit)  # once the window is laid out and the view has its size
     return app.exec()

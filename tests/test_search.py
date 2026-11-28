@@ -1,17 +1,7 @@
 import pytest
+from helpers import issue
 
 from issue_graph import graph, search
-from issue_graph.github import Issue, Label, Milestone, Ref
-
-
-def issue(number, title="", body="", author="ann", type=None, milestone=None, labels=(), parent=None, blocked_by=(),
-          closed=()):
-    """blocked_by and closed: the numbers of open and of closed blockers."""
-    refs = tuple(Ref(n, f"Issue {n}", f"https://github.com/o/r/issues/{n}", n in closed) for n in (*blocked_by, *closed))
-    return Issue(number=number, title=title, body=body, url=f"https://github.com/o/r/issues/{number}",
-                 author=author, type=type, milestone=Milestone(1, milestone) if milestone else None,
-                 labels=tuple(Label(name, "ededed") for name in labels), parent=parent, blocked_by=refs)
-
 
 ISSUES = [
     issue(1, "Crash on start", "null pointer in main", type="Bug", milestone="v1.0, beta", labels=["bug"]),

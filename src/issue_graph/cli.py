@@ -46,6 +46,8 @@ def main() -> int:
                         help="render to FILE (.png, .svg or .dot) instead of opening the window")
     parser.add_argument("--links", choices=graph.LINKS,
                         help="only this kind of link and the issues it connects; both = either kind")
+    parser.add_argument("--ready", action="store_true",
+                        help="only the issues that can be started now: no open blocker")
     parser.add_argument("--hide-closed", action="store_true",
                         help="leave out the closed issues that block open ones, drawn greyed otherwise")
     args = parser.parse_args()
@@ -58,12 +60,14 @@ def main() -> int:
         slug = args.repo or github.current_repo()
         issues = github.fetch(slug, closed=not args.hide_closed)
         if args.output:
+            if args.ready:
+                issues = [i for i in issues if graph.ready(i)]
             dot = graph.to_dot(issues, args.links)
             fmt = FORMATS[args.output.suffix.lower()]
             args.output.write_bytes(dot.encode() if fmt == "dot" else graph.render(dot, fmt))
             return 0
         from . import ui  # Qt only for the window: rendering to a file needs neither Qt nor a display
-        return ui.run(slug, issues, args.links, closed=not args.hide_closed)
+        return ui.run(slug, issues, args.links, args.ready, closed=not args.hide_closed)
     except (github.GhError, graph.GraphvizError) as e:
         print(f"issue-graph: {e}", file=sys.stderr)
         return 1

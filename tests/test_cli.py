@@ -1,11 +1,36 @@
-"""The window opens on the X socket a dev container forwards, even when DISPLAY is empty there."""
+"""The command line: what -o writes from the issues fetched, and the display the window opens on."""
 
 import os
+import re
 import socket
 
 import pytest
+from helpers import issue
 
 from issue_graph import cli
+
+# Ready: 1 and 4 were never blocked, 3's only blocker is closed. 2 waits on 1.
+ISSUES = [issue(1), issue(2, blocked_by=(1,), closed=(9,)), issue(3, closed=(9,)), issue(4, parent=3)]
+
+
+@pytest.fixture
+def run(monkeypatch):
+    """issue-graph o/r ARGS on the issues above, without gh."""
+    monkeypatch.setattr(cli.github, "fetch", lambda slug, closed=True: ISSUES)
+
+    def run(*args: str) -> int:
+        monkeypatch.setattr(cli.sys, "argv", ["issue-graph", "o/r", *args])
+        return cli.main()
+    return run
+
+
+def test_ready_leaves_out_the_blocked(run, tmp_path):
+    assert run("-o", str(tmp_path / "graph.dot"), "--ready") == 0
+    nodes = re.findall(r"^  (i\d+) \[", (tmp_path / "graph.dot").read_text(), re.MULTILINE)
+    assert sorted(nodes) == ["i1", "i3", "i4", "i9"]  # and 9, the closed issue that blocked 3
+
+
+# The window opens on the X socket a dev container forwards, even when DISPLAY is empty there.
 
 
 @pytest.fixture

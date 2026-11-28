@@ -1,22 +1,9 @@
 """Graphviz comes bundled with pygraphviz: the window's layout and -o's files need no Graphviz install."""
 
 import pytest
+from helpers import issue, url
 
 from issue_graph import graph
-from issue_graph.github import Issue, Milestone, Ref
-
-
-def url(number):
-    return f"https://github.com/o/r/issues/{number}"
-
-
-def issue(number, milestone=None, parent=None, blocked_by=(), closed=()):
-    """blocked_by and closed: the numbers of open and of closed blockers."""
-    refs = tuple(Ref(n, f"Issue {n}", url(n), n in closed) for n in (*blocked_by, *closed))
-    return Issue(number=number, title=f"Issue {number}", body="", url=url(number),
-                 author="ann", type=None, milestone=Milestone(1, milestone) if milestone else None, labels=(),
-                 parent=parent, blocked_by=refs)
-
 
 ISSUES = [issue(1, milestone="v1"), issue(2, parent=1, blocked_by=(1,), closed=(9,))]
 DOT = graph.to_dot(ISSUES)
@@ -37,6 +24,16 @@ def test_a_closed_blocker_is_drawn_greyed():
     assert f'i9 -> i2 [label="blocks" color="{graph.GREY}" fontcolor="{graph.GREY}" style=solid]' in lines
     assert not any(line.startswith("i1 [") and graph.CLOSED in line for line in lines)  # open issues aren't
     assert "i9" not in graph.to_dot(ISSUES, "sub-issues")  # drawn only with its link
+
+
+@pytest.mark.parametrize("blocked, ready", [
+    (issue(3), True),  # never blocked
+    (issue(3, closed=(9, 7)), True),  # every blocker closed
+    (issue(3, parent=1), True),  # a sub-issue isn't blocked by its parent
+    (issue(3, blocked_by=(1,), closed=(9,)), False),  # one blocker open
+])
+def test_ready_means_no_open_blocker(blocked, ready):
+    assert graph.ready(blocked) == ready
 
 
 def test_files():
