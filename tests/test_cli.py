@@ -1,4 +1,5 @@
-"""The window opens on the X socket a dev container forwards, even when DISPLAY is empty there."""
+"""The window opens on the X socket a dev container forwards, even when DISPLAY is empty there,
+and Qt draws there without MIT-SHM."""
 
 import os
 import socket
@@ -14,6 +15,7 @@ def linux_without_display(monkeypatch):
     monkeypatch.setenv("DISPLAY", "")
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.delenv("REMOTE_CONTAINERS_DISPLAY_SOCK", raising=False)
+    monkeypatch.delenv("QT_XCB_NO_MITSHM", raising=False)
 
 
 @pytest.fixture
@@ -46,3 +48,32 @@ def test_a_set_display_stays(linux_without_display, monkeypatch, x_socket):
     monkeypatch.setenv("REMOTE_CONTAINERS_DISPLAY_SOCK", str(x_socket))
     assert cli.has_display()
     assert os.environ["DISPLAY"] == ":1"
+
+
+def test_no_shm_on_the_display_has_display_set(linux_without_display, monkeypatch, x_socket):
+    monkeypatch.setenv("REMOTE_CONTAINERS_DISPLAY_SOCK", str(x_socket))
+    assert cli.has_display()
+    cli.no_shm_on_forwarded_display()
+    assert os.environ["QT_XCB_NO_MITSHM"] == "1"
+
+
+@pytest.mark.parametrize("display", [":3", ":3.0", "unix:3"])
+def test_no_shm_on_the_forwarded_display(linux_without_display, monkeypatch, x_socket, display):
+    monkeypatch.setenv("DISPLAY", display)
+    monkeypatch.setenv("REMOTE_CONTAINERS_DISPLAY_SOCK", str(x_socket))
+    cli.no_shm_on_forwarded_display()
+    assert os.environ["QT_XCB_NO_MITSHM"] == "1"
+
+
+@pytest.mark.parametrize("display", [":1", ":33", "localhost:3.0"])
+def test_shm_stays_on_another_display(linux_without_display, monkeypatch, x_socket, display):
+    monkeypatch.setenv("DISPLAY", display)
+    monkeypatch.setenv("REMOTE_CONTAINERS_DISPLAY_SOCK", str(x_socket))
+    cli.no_shm_on_forwarded_display()
+    assert "QT_XCB_NO_MITSHM" not in os.environ
+
+
+def test_shm_stays_without_a_forwarded_socket(linux_without_display, monkeypatch):
+    monkeypatch.setenv("DISPLAY", ":3")
+    cli.no_shm_on_forwarded_display()
+    assert "QT_XCB_NO_MITSHM" not in os.environ

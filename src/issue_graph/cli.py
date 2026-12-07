@@ -20,6 +20,16 @@ def repo(text: str) -> str:
     return text
 
 
+def forwarded_display() -> str | None:
+    """The number n of the X socket X<n> that a VS Code dev container forwards from the host, if there is one.
+
+    Dev Containers name it in REMOTE_CONTAINERS_DISPLAY_SOCK.
+    """
+    sock = Path(os.environ.get("REMOTE_CONTAINERS_DISPLAY_SOCK", ""))
+    number = re.fullmatch(r"X(\d+)", sock.name)
+    return number[1] if number and sock.is_socket() else None
+
+
 def has_display() -> bool:
     """Whether the window has a display to open on.
 
@@ -29,12 +39,26 @@ def has_display() -> bool:
     """
     if sys.platform != "linux" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         return True
-    sock = Path(os.environ.get("REMOTE_CONTAINERS_DISPLAY_SOCK", ""))
-    number = re.fullmatch(r"X(\d+)", sock.name)
-    if number and sock.is_socket():
-        os.environ["DISPLAY"] = f":{number[1]}"
+    if number := forwarded_display():
+        os.environ["DISPLAY"] = f":{number}"
         return True
     return False
+
+
+def no_shm_on_forwarded_display() -> None:
+    """On a dev container's forwarded X display, Qt draws without MIT-SHM: with it, the window freezes.
+
+    VS Code relays that socket byte for byte, and a relay cannot pass file descriptors. Qt draws through
+    MIT-SHM when the X server offers it and a System V segment attaches, as one does when the container
+    shares the host's IPC namespace (--ipc=host). Since the server offers MIT-SHM 1.2, Qt then asks it for
+    each segment as a file descriptor (ShmCreateSegment). The reply arrives without the descriptor and xcb
+    waits for it forever, before the window has drawn anything. QT_XCB_NO_MITSHM, set to any value, makes
+    Qt send the pixels through the socket instead.
+    """
+    number = forwarded_display()
+    display = re.fullmatch(r"(?:unix)?:(\d+)(?:\.\d+)?", os.environ.get("DISPLAY", ""))
+    if number and display and display[1] == number:
+        os.environ.setdefault("QT_XCB_NO_MITSHM", "1")
 
 
 def main() -> int:
@@ -60,6 +84,7 @@ def main() -> int:
             fmt = FORMATS[args.output.suffix.lower()]
             args.output.write_bytes(dot.encode() if fmt == "dot" else graph.render(dot, fmt))
             return 0
+        no_shm_on_forwarded_display()  # before Qt connects to the display
         from . import ui  # Qt only for the window: rendering to a file needs neither Qt nor a display
         return ui.run(slug, issues, args.links)
     except (github.GhError, graph.GraphvizError) as e:
