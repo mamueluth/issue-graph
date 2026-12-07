@@ -21,20 +21,23 @@ def repo(text: str) -> str:
 
 
 def has_display() -> bool:
-    """Whether the window has a display to open on.
+    """Whether the window has a display to open on: on Linux, DISPLAY or WAYLAND_DISPLAY."""
+    return sys.platform != "linux" or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
-    On Linux, that is DISPLAY or WAYLAND_DISPLAY. When both are empty, a forwarded X socket named in
-    REMOTE_CONTAINERS_DISPLAY_SOCK (as VS Code's dev containers set it) becomes the display: X<n> sets
-    DISPLAY to :<n>.
+
+def use_forwarded_display() -> None:
+    """The X socket X<n> a VS Code dev container forwards (REMOTE_CONTAINERS_DISPLAY_SOCK) becomes the display
+    if none is set. On it, Qt draws without MIT-SHM: VS Code's relay drops the file descriptors MIT-SHM sends,
+    and the window would hang waiting for them.
     """
-    if sys.platform != "linux" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
-        return True
     sock = Path(os.environ.get("REMOTE_CONTAINERS_DISPLAY_SOCK", ""))
     number = re.fullmatch(r"X(\d+)", sock.name)
-    if number and sock.is_socket():
+    if not (number and sock.is_socket()):
+        return
+    if not has_display():
         os.environ["DISPLAY"] = f":{number[1]}"
-        return True
-    return False
+    if re.fullmatch(rf"(?:unix)?:{number[1]}(?:\.\d+)?", os.environ.get("DISPLAY", "")):
+        os.environ.setdefault("QT_XCB_NO_MITSHM", "1")
 
 
 def main() -> int:
@@ -49,8 +52,10 @@ def main() -> int:
     args = parser.parse_args()
     if args.output and args.output.suffix.lower() not in FORMATS:
         parser.error(f"-o: unknown format {args.output.suffix!r}, use .png, .svg or .dot")
-    if not args.output and not has_display():
-        parser.error("no display to open the window on; render to a file with -o FILE")
+    if not args.output:
+        use_forwarded_display()
+        if not has_display():
+            parser.error("no display to open the window on; render to a file with -o FILE")
 
     try:
         slug = args.repo or github.current_repo()
