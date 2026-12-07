@@ -33,31 +33,34 @@ def forwarded_display() -> str | None:
 def has_display() -> bool:
     """Whether the window has a display to open on.
 
-    On Linux, that is DISPLAY or WAYLAND_DISPLAY. When both are empty, a forwarded X socket named in
-    REMOTE_CONTAINERS_DISPLAY_SOCK (as VS Code's dev containers set it) becomes the display: X<n> sets
-    DISPLAY to :<n>.
+    On Linux, that is DISPLAY, WAYLAND_DISPLAY or a dev container's forwarded X socket, which
+    use_forwarded_display() makes the display.
     """
-    if sys.platform != "linux" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
-        return True
-    if number := forwarded_display():
-        os.environ["DISPLAY"] = f":{number}"
-        return True
-    return False
+    return (sys.platform != "linux" or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+            or forwarded_display() is not None)
 
 
-def no_shm_on_forwarded_display() -> None:
-    """On a dev container's forwarded X display, Qt draws without MIT-SHM: with it, the window freezes.
+def use_forwarded_display() -> None:
+    """Set the process up for a dev container's forwarded X socket, if there is one. Call it before Qt starts.
 
-    VS Code relays that socket byte for byte, and a relay cannot pass file descriptors. Qt draws through
+    With DISPLAY and WAYLAND_DISPLAY empty (a container may empty DISPLAY to keep browsers off that display),
+    X<n> becomes DISPLAY=:<n>. Child processes inherit it.
+
+    On that display, Qt draws without MIT-SHM (QT_XCB_NO_MITSHM, any value): with it, the window freezes.
+    VS Code relays the socket byte for byte, and a relay cannot pass file descriptors. Qt draws through
     MIT-SHM when the X server offers it and a System V segment attaches, as one does when the container
     shares the host's IPC namespace (--ipc=host). Since the server offers MIT-SHM 1.2, Qt then asks it for
     each segment as a file descriptor (ShmCreateSegment). The reply arrives without the descriptor and xcb
-    waits for it forever, before the window has drawn anything. QT_XCB_NO_MITSHM, set to any value, makes
-    Qt send the pixels through the socket instead.
+    waits for it forever, before the window has drawn anything. Without MIT-SHM, Qt sends the pixels
+    through the socket instead. Another display, such as an Xvfb in the container, keeps MIT-SHM.
     """
     number = forwarded_display()
+    if number is None:
+        return
+    if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        os.environ["DISPLAY"] = f":{number}"
     display = re.fullmatch(r"(?:unix)?:(\d+)(?:\.\d+)?", os.environ.get("DISPLAY", ""))
-    if number and display and display[1] == number:
+    if display and display[1] == number:
         os.environ.setdefault("QT_XCB_NO_MITSHM", "1")
 
 
@@ -84,7 +87,7 @@ def main() -> int:
             fmt = FORMATS[args.output.suffix.lower()]
             args.output.write_bytes(dot.encode() if fmt == "dot" else graph.render(dot, fmt))
             return 0
-        no_shm_on_forwarded_display()  # before Qt connects to the display
+        use_forwarded_display()
         from . import ui  # Qt only for the window: rendering to a file needs neither Qt nor a display
         return ui.run(slug, issues, args.links)
     except (github.GhError, graph.GraphvizError) as e:
