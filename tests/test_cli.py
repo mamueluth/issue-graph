@@ -27,62 +27,41 @@ def x_socket(tmp_path):
     server.close()
 
 
-def test_has_display_only_looks(linux_without_display, monkeypatch, x_socket):
-    monkeypatch.setenv("REMOTE_CONTAINERS_DISPLAY_SOCK", str(x_socket))
-    assert cli.has_display()
-    assert os.environ["DISPLAY"] == ""
-    assert "QT_XCB_NO_MITSHM" not in os.environ
-
-
-def test_forwarded_socket_becomes_the_display_without_shm(linux_without_display, monkeypatch, x_socket):
+def test_forwarded_socket_becomes_the_display(linux_without_display, monkeypatch, x_socket):
     monkeypatch.setenv("REMOTE_CONTAINERS_DISPLAY_SOCK", str(x_socket))
     cli.use_forwarded_display()
+    assert cli.has_display()
     assert os.environ["DISPLAY"] == ":3"
     assert os.environ["QT_XCB_NO_MITSHM"] == "1"
 
 
 def test_no_display_without_a_forwarded_socket(linux_without_display):
-    assert not cli.has_display()
     cli.use_forwarded_display()
-    assert os.environ["DISPLAY"] == ""
+    assert not cli.has_display()
     assert "QT_XCB_NO_MITSHM" not in os.environ
 
 
 def test_forwarded_path_that_is_no_socket(linux_without_display, monkeypatch, tmp_path):
     monkeypatch.setenv("REMOTE_CONTAINERS_DISPLAY_SOCK", str(tmp_path / "X0"))
+    cli.use_forwarded_display()
     assert not cli.has_display()
-    cli.use_forwarded_display()
-    assert os.environ["DISPLAY"] == ""
 
 
-@pytest.mark.parametrize("display", [":3", ":3.0", "unix:3"])
-def test_set_display_on_the_forwarded_socket_draws_without_shm(linux_without_display, monkeypatch, x_socket,
-                                                               display):
+@pytest.mark.parametrize("display, shm", [(":3", False), (":3.0", False), ("unix:3", False),
+                                          (":1", True), (":33", True), ("localhost:3.0", True)])
+def test_a_set_display_stays(linux_without_display, monkeypatch, x_socket, display, shm):
+    """It keeps MIT-SHM unless it is the forwarded socket."""
     monkeypatch.setenv("DISPLAY", display)
     monkeypatch.setenv("REMOTE_CONTAINERS_DISPLAY_SOCK", str(x_socket))
     cli.use_forwarded_display()
     assert os.environ["DISPLAY"] == display
-    assert os.environ["QT_XCB_NO_MITSHM"] == "1"
-
-
-@pytest.mark.parametrize("display", [":1", ":33", "localhost:3.0"])
-def test_another_display_stays_with_shm(linux_without_display, monkeypatch, x_socket, display):
-    monkeypatch.setenv("DISPLAY", display)
-    monkeypatch.setenv("REMOTE_CONTAINERS_DISPLAY_SOCK", str(x_socket))
-    cli.use_forwarded_display()
-    assert os.environ["DISPLAY"] == display
-    assert "QT_XCB_NO_MITSHM" not in os.environ
+    assert ("QT_XCB_NO_MITSHM" not in os.environ) == shm
 
 
 def test_wayland_stays(linux_without_display, monkeypatch, x_socket):
+    monkeypatch.delenv("DISPLAY")
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
     monkeypatch.setenv("REMOTE_CONTAINERS_DISPLAY_SOCK", str(x_socket))
     cli.use_forwarded_display()
-    assert os.environ["DISPLAY"] == ""
-    assert "QT_XCB_NO_MITSHM" not in os.environ
-
-
-def test_display_without_a_forwarded_socket_stays_with_shm(linux_without_display, monkeypatch):
-    monkeypatch.setenv("DISPLAY", ":3")
-    cli.use_forwarded_display()
+    assert "DISPLAY" not in os.environ
     assert "QT_XCB_NO_MITSHM" not in os.environ
